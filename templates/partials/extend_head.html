@@ -1,0 +1,64 @@
+{% if config.extra.enable_mathjax %}
+  {% if page.extra.mathjax %}
+  <script async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+  <script>
+    window.MathJax = {
+      tex: {
+        inlineMath: [['$', '$'], ['\\(', '\\)']],
+        displayMath: [['$$', '$$'], ['\\[', '\\]']]
+      },
+      options: {
+        ignoreHtmlClass: "no-mathjax",
+        processHtmlClass: "mathjax"
+      }
+    };
+  </script>
+  {% endif %}
+{% endif %}
+{#- Site-specific styles. Everything above this line is copied from the cela theme's
+    partials/extend_head.html, which this file overrides. #}
+<style>
+  .post-content .footnotes {
+    font-size: 0.75em;
+  }
+
+  /* A rule above the footnotes, drawn the same way as cela's <hr>. */
+  .post-content .footnotes::before {
+    content: "";
+    display: block;
+    margin: 30px 0;
+    height: 2px;
+    background: var(--surface-muted);
+  }
+
+  .post-content .footnotes li + li {
+    margin-top: 1em;
+  }
+
+  /* cela's --border-color is barely distinguishable from the background in
+     light mode and identical to it in some dark schemes, so derive table
+     borders from the text color, which contrasts with every scheme. */
+  .post-content table th,
+  .post-content table td {
+    border-bottom: 1px solid color-mix(in srgb, var(--content-text) 30%, transparent);
+  }
+
+  /* cela renders inline code as a padded inline-block with a large radius.
+     Code blocks and code inside links keep cela's styling, because their
+     more specific selectors still win. */
+  .post-content code {
+    display: inline;
+    margin: 0;
+    border-radius: 0.25rem;
+    padding: 0.2em 0.4em;
+  }
+
+  /* Match the spacing cela gives paragraphs, lists, and figures. */
+  .post-content table {
+    margin-bottom: 1.25rem;
+  }
+
+  .post-content table th {
+    border-bottom: 2px solid color-mix(in srgb, var(--content-text) 60%, transparent);
+  }
+</style>
