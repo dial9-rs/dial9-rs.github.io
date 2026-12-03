@@ -18,6 +18,7 @@ taxonomies = [
 
 [markdown]
 render_emoji = true
+bottom_footnotes = true
 
 [markdown.highlighting]
 highlight_code = true
