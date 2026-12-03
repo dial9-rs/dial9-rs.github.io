@@ -1,9 +1,11 @@
 +++
-title = "Discovering allocator contention in a Tokio service"
+title = "If you use Tokio, you should override the default allocator"
 date = 2026-12-03
 authors = ["Matthew Pope"]
 draft = false
 +++
+
+> This is a guest post from Matthew Pope. I spend a lot of time telling folks to not use the default allocator, this post captures a lot of the "why."  — Russell
 
 > _AI was used to assist with organizing and editing this post, and was
 > especially helpful at criticizing me whenever I contradicted myself._
