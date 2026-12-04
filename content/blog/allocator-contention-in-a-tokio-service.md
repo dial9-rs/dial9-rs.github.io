@@ -22,22 +22,28 @@ global allocator, one of the most impactful fixes ended up being very simple.
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 ```
 
-With a two-line change to use [`tikv-jemallocator`][tikv-jemallocator] as the
-global allocator, we were able to cut serialization and deserialization time by
-more than half at the median and by about 40% at p99.
+With a two-line change to replace the system allocator (glibc's `malloc`, since
+we run on Linux) with [`tikv-jemallocator`][tikv-jemallocator], we were able to
+cut serialization and deserialization time by more than half at the median and
+by about 40% at p99.
 
 <!-- prettier-ignore -->
 <figure class="align-center" style="width: min(1000px, calc((100vw - 32px) * 0.83)); max-width: none; margin-left: 50%; transform: translateX(-50%);">
   <a href="/blog/allocator-contention-in-a-tokio-service/latency-graph.png" aria-label="Open the full-size latency graph">
     <img src="/blog/allocator-contention-in-a-tokio-service/latency-graph.png" alt="Hourly p50, p90, and p99 server-side latency for the identity operation from September 9 to 18. At the point marked switch to jemalloc, p50 drops from about 20 ms to 9 ms, p90 from about 30 ms to 15 ms, and p99 from about 49 ms to 28 ms, and all three stay flat afterward." width="1245" height="595" style="width: 100%; height: auto;" loading="lazy" decoding="async">
   </a>
-  <figcaption><p>Hourly server-side latency percentiles for the identity operation, which is almost entirely serialization and deserialization. Switching the global allocator to `jemalloc` cut latency by more than half at the median and by about 40% at p99, and it stayed there.</p></figcaption>
+  <figcaption><p>Hourly server-side latency percentiles for the identity operation, which is almost entirely serialization and deserialization. Switching the global allocator to <code>jemalloc</code> cut latency by more than half at the median and by about 40% at p99, and it stayed there.</p></figcaption>
 </figure>
 
 If you have a concurrent Rust application and allocator frames are noticeable in
 your flame graph, one of the first steps you should consider is [changing the
 global allocator][perf-book-allocators]. Though it was not the only fix we
 needed, it was a simple change with a high payoff.
+
+This problem is not caused by Tokio, nor is it unique to Tokio. It can happen
+whenever many heap allocations are passed or shared between threads, whether
+you use Tokio, Rayon, `std::thread`, or anything else that runs work on
+multiple threads. Tokio happens to make it easy to do without even trying.
 
 ## The problem
 
@@ -67,15 +73,15 @@ dig deeper.
 
 ### Replicating the problem in production
 
-To measure serialization and deserialization ("serde") in isolation, we added an
-identity operation to the service. It deserializes an Ion request (ranging
-40–400 kB in this case) into our domain model, performs trivial business logic
-(i.e., the identity function), and serializes it straight back. Nothing
-significant happens in the request, so changes to serde show up directly in
-latency (and we have specific serde metrics too), and we can profile serde under
-real load. We also have a traffic file that we captured from real-world traffic
-so that we know we have representative data. (The identity operation is also the
-worst case for serde. More on that later.)
+To measure Ion (de)serialization in isolation, we added an identity operation to
+the service. It deserializes an Ion request (ranging 40–400 kB in this case)
+into our domain model, performs trivial business logic (i.e., the identity
+function), and serializes it straight back. Nothing significant happens in the
+request, so changes to Ion (de)serialization show up directly in latency (and we
+have specific metrics for it too), and we can profile it under real load. We
+also have a traffic file that we captured from real-world traffic so that we
+know we have representative data. (The identity operation is also the worst case
+for Ion (de)serialization. More on that later.)
 
 The identity operation confirmed the problem. Our server-side p50 latency was
 more than 9× the client-side p50 latency of the equivalent identity operation on
@@ -102,11 +108,12 @@ the deserialization time to get a throughput in MB/s.[^throughput-footnote]
 | Same payloads, single-threaded benchmark (Graviton2)       |                               38 MB/s |
 
 The same deserialization code was more than twice as fast on real traffic as on
-the identity operation. In other words, serde got cheaper in _absolute_ terms
-when the requests also had real work to do. This suggested that the parser was
-not the (primary) bottleneck, and I began to suspect that some resource had
-contention that was specific to the serde portion of the code. At first, I
-suspected thread oversubscription, with threads waiting for a free CPU core.
+the identity operation. In other words, deserialization got cheaper in
+_absolute_ terms when the requests also had real work to do. This suggested that
+the parser was not the (primary) bottleneck, and I began to suspect that some
+resource had contention that was specific to the Ion (de)serialization portion
+of the code. At first, I suspected thread oversubscription, with threads waiting
+for a free CPU core.
 
 ### What dial9 showed
 
@@ -130,9 +137,9 @@ was a CPU flame graph that gave the first concrete evidence of the problem.
 Most of the samples under `ion_rs` frames weren't parsing Ion at all. In an
 early profile,[^flamegraph-footnote] ~63% of samples had a clone or drop frame
 on the stack, and ~60% had `malloc`, `free`, or `realloc` on the stack. Only
-~22% were in the reader itself. (These categories overlap, because the
-allocator is called from inside the clones and drops.) Seeing `drop_in_place`,
-`malloc`, and `free` this prominently in a profile is always a red flag.
+~22% were in the reader itself. (These categories overlap, because the allocator
+is called from inside the clones and drops.) Seeing `drop_in_place`, `malloc`,
+and `free` this prominently in a profile is always a red flag.
 
 You can check this yourself on this flame graph or on your own application's
 profile by finding the inclusive time[^inclusive-footnote] for
@@ -182,10 +189,10 @@ threads, and values that are handed from one task (or worker pool) to another
 get dropped wherever the last reference happens to end up.
 
 The cross-thread allocation and freeing costs are why the identity operation was
-the worst case for serde, and why serde ran faster on real traffic (see the
-table above). With real traffic, the business logic spreads out the
-allocation-heavy work, whereas the identity operation is nothing but
-allocation-heavy work.
+the worst case for Ion (de)serialization, and why deserialization ran faster on
+real traffic (see the table above). With real traffic, the business logic
+spreads out the allocation-heavy work, whereas the identity operation is nothing
+but allocation-heavy work.
 
 ## Confirming the hypothesis
 
@@ -242,6 +249,12 @@ into a request-scoped arena, moving some of the deserialization work onto the
 worker threads, and contributing performance improvements directly to `ion-rs`
 (for example, [v1.1.0][ion-rs-1.1.0]). Some of that work is still ongoing, and
 to discuss it all in detail would be too large for one blog post.
+
+## Change Log
+
+- 2026-12-04: Use "Ion (de)serialization" instead of "serde" to avoid confusion
+  with the `serde` crate. Clarify that the problem isn't specific to Tokio.
+  Mention earlier that the system allocator was glibc.
 
 [^caveat-footnote]:
     I wasn't setting out to write a blog post when this occurred. I was just
