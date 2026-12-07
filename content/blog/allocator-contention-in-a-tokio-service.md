@@ -10,8 +10,10 @@ draft = false
 > _AI was used to assist with organizing and editing this post, and was
 > especially helpful at criticizing me whenever I contradicted myself._
 
+> Adding a glossary for folks not familiar with the Rust ecosystem — Russell
+
 Glossary:
-- **Tokio** is an async runtime for the Rust programming language. It's main job is running your code when some async event is ready (e.g. a network packet you were waiting on). In Rust, to use `async fn` you must use a runtime of some kind. Although not the only async runtime, Tokio is one of the most popular options.
+- [**Tokio**](tokio.rs) is an async runtime for the Rust programming language. It's main job is running your code when some async event is ready (e.g. a network packet you were waiting on). In Rust, to use `async fn` you must use a runtime of some kind. Although not the only async runtime, Tokio is one of the most popular options.
 - **`jemalloc`** is an alternative to the `glibc` allocator that Rust uses by default. `tikv-jemallocator` is a crate to make it usable in Rust; it was first used by the TiKV database (hence the name). JEMalloc is optimized for multithreaded applications where `glibc` malloc is not.
 
 My team is building a multi-threaded Rust service on Tokio. Our serialization
